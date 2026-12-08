@@ -697,7 +697,7 @@ class JuyingSignin(_PluginBase):
     plugin_name = "聚影签到"
     plugin_desc = "自动完成聚影每日签到（普通/幸运二选一），并领取当日签到幸运奖池"
     plugin_icon = "JuyingSignin.png"
-    plugin_version = "1.0.1"
+    plugin_version = "1.0.2"
     plugin_author = "FUJIWARESHINE"
     plugin_config_prefix = "juyingsignin_"
     plugin_order = 22
@@ -936,11 +936,7 @@ class JuyingSignin(_PluginBase):
         if event.event_data.get("action") != "juying_signin_run":
             return
         if self._lock.locked():
-            self.post_message(
-                mtype=SITE_MESSAGE,
-                title="【聚影签到】",
-                text="已有签到任务正在运行，请等待完成",
-            )
+            self.__notify("【聚影签到】", "已有签到任务正在运行，请等待完成")
             return
         threading.Thread(
             target=self.__run,
@@ -986,167 +982,217 @@ class JuyingSignin(_PluginBase):
             "clear": False,
         }
 
+    # -- 表单构件：与 MoviePilot 主流插件的 Vuetify JSON 排版保持一致 --
+
+    @staticmethod
+    def __col(children: List[dict], **props: Any) -> dict:
+        """生成栅格列，默认整行。"""
+        return {"component": "VCol", "props": props or {"cols": 12}, "content": children}
+
+    @staticmethod
+    def __field(component: str, model: str, **props: Any) -> dict:
+        """生成受 v-model 绑定的表单控件。"""
+        payload = {"model": model, **props}
+        return {"component": component, "props": payload}
+
+    @staticmethod
+    def __group(title: str, icon: str, children: List[dict]) -> dict:
+        """生成一块配置分组卡片：标题 + 内容。"""
+        return {
+            "component": "VCard",
+            "props": {"variant": "outlined", "class": "mb-4"},
+            "content": [
+                {
+                    "component": "VCardItem",
+                    "props": {"prepend-icon": icon},
+                    "content": [
+                        {
+                            "component": "VCardTitle",
+                            "props": {"class": "text-subtitle-1 font-weight-medium"},
+                            "text": title,
+                        }
+                    ],
+                },
+                {"component": "VCardText", "content": children},
+            ],
+        }
+
+    @staticmethod
+    def __hint(text: str) -> dict:
+        """生成分组内的说明条：统一 info + tonal，单段不超过三行。"""
+        return {
+            "component": "VAlert",
+            "props": {"type": "info", "variant": "tonal", "density": "comfortable"},
+            "content": [{"component": "div", "props": {"class": "text-body-2"}, "text": text}],
+        }
+
     def __build_form(self) -> Tuple[List[dict], Dict[str, Any]]:
-        def col(width: int, children: List[dict], md: Optional[int] = None) -> dict:
-            props = {"cols": width}
-            if md is not None:
-                props["md"] = md
-            return {"component": "VCol", "props": props, "content": children}
+        run_settings = [
+            self.__hint(
+                "启用后按执行周期自动签到；未填写账号密码时不会注册定时任务，"
+                "避免空跑失败。"
+            ),
+            {
+                "component": "VRow",
+                "content": [
+                    self.__col(
+                        [self.__field("VSwitch", "enabled", label="启用插件", color="primary")],
+                        cols=12, md=4,
+                    ),
+                    self.__col(
+                        [self.__field("VSwitch", "onlyonce", label="立即运行一次", color="warning")],
+                        cols=12, md=4,
+                    ),
+                    self.__col(
+                        [self.__field("VSwitch", "clear", label="清空签到记录", color="error")],
+                        cols=12, md=4,
+                    ),
+                ],
+            },
+            {
+                "component": "VRow",
+                "content": [
+                    self.__col(
+                        [
+                            self.__field(
+                                "VCronField", "cron",
+                                label="执行周期",
+                                placeholder=self.DEFAULT_CRON,
+                                hint="默认每天 08:00 执行一次",
+                                **{"persistent-hint": True},
+                            )
+                        ],
+                        cols=12, md=6,
+                    ),
+                    self.__col(
+                        [
+                            self.__field(
+                                "VSelect", "mode",
+                                label="签到模式",
+                                items=[
+                                    {"title": "普通签到", "value": "normal"},
+                                    {"title": "幸运签到", "value": "lucky"},
+                                ],
+                                hint="当日二选一且不可反悔，切换前请确认",
+                                **{"persistent-hint": True},
+                            )
+                        ],
+                        cols=12, md=6,
+                    ),
+                ],
+            },
+        ]
+
+        account_settings = [
+            self.__hint("使用聚影网页（jying.top）的登录账号，插件通过官方 App 接口登录。"),
+            {
+                "component": "VRow",
+                "content": [
+                    self.__col(
+                        [
+                            self.__field(
+                                "VTextField", "username",
+                                label="登录账号",
+                                placeholder="用户名或邮箱",
+                                **{"prepend-inner-icon": "mdi-account"},
+                            )
+                        ],
+                        cols=12, md=6,
+                    ),
+                    self.__col(
+                        [
+                            self.__field(
+                                "VTextField", "password",
+                                label="登录密码",
+                                type="password",
+                                **{"prepend-inner-icon": "mdi-lock"},
+                            )
+                        ],
+                        cols=12, md=6,
+                    ),
+                ],
+            },
+            {
+                "component": "VRow",
+                "content": [
+                    self.__col(
+                        [
+                            self.__field(
+                                "VTextField", "base_url",
+                                label="服务地址",
+                                placeholder=JuyingClient.BASE_URL,
+                                hint="站点换域名时才需修改",
+                                **{"persistent-hint": True, "prepend-inner-icon": "mdi-web"},
+                            )
+                        ],
+                        cols=12, md=6,
+                    ),
+                    self.__col(
+                        [
+                            self.__field(
+                                "VSwitch", "use_proxy",
+                                label="使用系统代理",
+                                color="primary",
+                                hint="聚影可直连，仅部署环境访问不通时开启",
+                                **{"persistent-hint": True},
+                            )
+                        ],
+                        cols=12, md=6,
+                    ),
+                ],
+            },
+        ]
+
+        notify_settings = [
+            self.__hint("签到结果按宿主通知渠道推送；失败重试只补跑当天未成功的记录。"),
+            {
+                "component": "VRow",
+                "content": [
+                    self.__col(
+                        [self.__field("VSwitch", "notify", label="发送通知", color="primary")],
+                        cols=12, md=4,
+                    ),
+                    self.__col(
+                        [self.__field("VSwitch", "auto_retry", label="失败自动重试", color="primary")],
+                        cols=12, md=4,
+                    ),
+                    self.__col(
+                        [
+                            self.__field(
+                                "VTextField", "retry_count",
+                                label="自动重试次数",
+                                type="number", min=1, max=10, suffix="次",
+                                hint="9-23 点内随机时刻重试",
+                                **{"persistent-hint": True},
+                            )
+                        ],
+                        cols=12, md=4,
+                    ),
+                ],
+            },
+        ]
+
+        usage = [
+            self.__hint(
+                "普通签到与幸运签到每日二选一：幸运签到最高 +50、最多 -5，选定当天不可更改。"
+            ),
+            self.__hint(
+                "签到成功后会顺带领取当日「签到幸运奖池」（免费一次），已领取则自动跳过。"
+            ),
+            self.__hint(
+                "登录令牌会持久化，失效时自动重登一次；也可在消息渠道发送 /juying_sign 立即执行。"
+            ),
+        ]
 
         return [
             {
                 "component": "VForm",
                 "content": [
-                    {
-                        "component": "VRow",
-                        "content": [
-                            col(12, [{
-                                "component": "VSwitch",
-                                "props": {
-                                    "model": "enabled",
-                                    "label": "启用插件",
-                                    "color": "success",
-                                },
-                            }], md=3),
-                            col(12, [{
-                                "component": "VSwitch",
-                                "props": {
-                                    "model": "notify",
-                                    "label": "发送通知",
-                                    "color": "info",
-                                },
-                            }], md=3),
-                            col(12, [{
-                                "component": "VSwitch",
-                                "props": {
-                                    "model": "onlyonce",
-                                    "label": "立即运行一次",
-                                    "color": "warning",
-                                },
-                            }], md=3),
-                            col(12, [{
-                                "component": "VSwitch",
-                                "props": {
-                                    "model": "clear",
-                                    "label": "清空签到记录",
-                                    "color": "error",
-                                },
-                            }], md=3),
-                        ],
-                    },
-                    {
-                        "component": "VRow",
-                        "content": [
-                            col(12, [{
-                                "component": "VTextField",
-                                "props": {
-                                    "model": "username",
-                                    "label": "聚影网页登录账号",
-                                    "placeholder": "用户名或邮箱",
-                                    "prepend-inner-icon": "mdi-account",
-                                },
-                            }], md=6),
-                            col(12, [{
-                                "component": "VTextField",
-                                "props": {
-                                    "model": "password",
-                                    "label": "聚影网页登录密码",
-                                    "type": "password",
-                                    "prepend-inner-icon": "mdi-lock",
-                                },
-                            }], md=6),
-                        ],
-                    },
-                    {
-                        "component": "VRow",
-                        "content": [
-                            col(12, [{
-                                "component": "VTextField",
-                                "props": {
-                                    "model": "base_url",
-                                    "label": "服务地址",
-                                    "placeholder": JuyingClient.BASE_URL,
-                                    "prepend-inner-icon": "mdi-web",
-                                },
-                            }], md=6),
-                            col(12, [{
-                                "component": "VSelect",
-                                "props": {
-                                    "model": "mode",
-                                    "label": "签到模式",
-                                    "items": [
-                                        {"title": "普通签到", "value": "normal"},
-                                        {"title": "幸运签到", "value": "lucky"},
-                                    ],
-                                },
-                            }], md=3),
-                            col(12, [{
-                                "component": "VCronField",
-                                "props": {
-                                    "model": "cron",
-                                    "label": "执行周期",
-                                    "placeholder": self.DEFAULT_CRON,
-                                },
-                            }], md=3),
-                        ],
-                    },
-                    {
-                        "component": "VRow",
-                        "content": [
-                            col(12, [{
-                                "component": "VSwitch",
-                                "props": {
-                                    "model": "use_proxy",
-                                    "label": "使用系统代理",
-                                    "hint": "聚影可直连；仅当部署环境访问不通时开启，需先在设置里配好代理",
-                                    "color": "primary",
-                                    "persistent-hint": True,
-                                },
-                            }], md=4),
-                            col(12, [{
-                                "component": "VSwitch",
-                                "props": {
-                                    "model": "auto_retry",
-                                    "label": "失败自动重试",
-                                    "color": "primary",
-                                },
-                            }], md=4),
-                            col(12, [{
-                                "component": "VTextField",
-                                "props": {
-                                    "model": "retry_count",
-                                    "label": "自动重试次数",
-                                    "type": "number",
-                                    "min": 1,
-                                    "max": 10,
-                                    "suffix": "次",
-                                    "hint": "当天 9-23 点内随机挑时间重试，已签到成功则跳过",
-                                    "persistent-hint": True,
-                                },
-                            }], md=4),
-                        ],
-                    },
-                    {"component": "VDivider", "props": {"class": "my-2"}},
-                    {
-                        "component": "VRow",
-                        "content": [col(12, [{
-                            "component": "VAlert",
-                            "props": {
-                                "type": "info",
-                                "variant": "tonal",
-                                "text": (
-                                    "📌 使用说明：\n"
-                                    "1. 账号密码即聚影网页（jying.top）的登录账号，插件用官方 App WebAPI 登录；\n"
-                                    "2. 普通签到与幸运签到每日二选一：幸运签到最高 +50、最多 -5，"
-                                    "选定后当天不可改，请谨慎切换；\n"
-                                    "3. 签到成功后会顺带领取当日「签到幸运奖池」（免费每日一次），已领过则自动跳过；\n"
-                                    "4. 登录令牌会持久化，后续运行不再重复登录；令牌失效时自动重新登录一次；\n"
-                                    "5. 签到失败的渠道会在自动重试窗口内重试，也可在「立即运行一次」或命令 /juying_sign 手动触发。"
-                                ),
-                            },
-                        }])],
-                    },
-                ]
+                    self.__group("运行设置", "mdi-cog-outline", run_settings),
+                    self.__group("账号与接口", "mdi-account-key-outline", account_settings),
+                    self.__group("通知与重试", "mdi-bell-outline", notify_settings),
+                    self.__group("使用说明", "mdi-information-outline", usage),
+                ],
             }
         ], self.__default_config()
 
@@ -1169,208 +1215,358 @@ class JuyingSignin(_PluginBase):
                 }
             ]
 
-    def __build_page(self) -> List[dict]:
-        history = self.get_data(self.HISTORY_KEY)
-        history = history if isinstance(history, list) else []
-        last = history[0] if history and isinstance(history[0], dict) else None
-        last_run = self.get_data("lastrun") or "-"
+    # -- 页面构件 --
 
-        if not last:
-            state_label, state_color = "尚未运行", "primary"
-        elif last.get("success") and last.get("already"):
-            state_label, state_color = "今日已签到", "success"
-        elif last.get("success"):
-            state_label, state_color = "签到成功", "success"
-        else:
-            state_label, state_color = "签到失败", "error"
-
-        def stat_card(title: str, value: Any, subtitle: str, color: str) -> dict:
-            return {
-                "component": "VCol",
-                "props": {"cols": 12, "md": 3},
+    @staticmethod
+    def __stat_card(
+        label: str,
+        value: str,
+        subtitle: str,
+        icon: str,
+        color: str,
+        chip_text: str = "",
+        chip_color: str = "",
+    ) -> dict:
+        """统计卡：VAvatar 图标 + 指标名 + 上次值 + 右侧状态 VChip。"""
+        head: List[dict] = [
+            {
+                "component": "VAvatar",
+                "props": {"size": 40, "color": color, "variant": "tonal"},
+                "content": [{"component": "VIcon", "props": {"icon": icon, "size": 22}}],
+            },
+            {
+                "component": "div",
+                "props": {"class": "ms-3"},
+                "content": [
+                    {
+                        "component": "div",
+                        "props": {"class": "text-caption text-medium-emphasis"},
+                        "text": label,
+                    },
+                    {
+                        "component": "div",
+                        "props": {"class": "text-h6 font-weight-medium"},
+                        "text": value,
+                    },
+                ],
+            },
+        ]
+        tail: List[dict] = []
+        if chip_text:
+            tail.append({
+                "component": "VChip",
+                "props": {
+                    "size": "small",
+                    "variant": "tonal",
+                    "color": chip_color or color,
+                },
+                "text": chip_text,
+            })
+        return {
+            "component": "VCol",
+            "props": {"cols": 12, "sm": 6, "md": 3},
+            "content": [{
+                "component": "VCard",
+                "props": {"variant": "tonal", "class": "h-100"},
                 "content": [{
-                    "component": "VCard",
-                    "props": {"variant": "tonal", "color": color},
+                    "component": "VCardItem",
                     "content": [
                         {
-                            "component": "VCardText",
+                            "component": "div",
+                            "props": {"class": "d-flex align-center w-100"},
                             "content": [
-                                {
-                                    "component": "div",
-                                    "props": {"class": "text-caption"},
-                                    "text": title,
-                                },
-                                {
-                                    "component": "div",
-                                    "props": {"style": "font-size: 1.4rem; font-weight: 500;"},
-                                    "text": str(value),
-                                },
-                                {
-                                    "component": "div",
-                                    "props": {"class": "text-caption"},
-                                    "text": subtitle,
-                                },
+                                *head,
+                                {"component": "div", "props": {"class": "flex-grow-1"}},
+                                *tail,
                             ],
-                        }
+                        },
+                        {
+                            "component": "div",
+                            "props": {"class": "text-caption text-medium-emphasis mt-3"},
+                            "text": subtitle,
+                        },
                     ],
                 }],
-            }
+            }],
+        }
 
-        cards = [
-            stat_card(
-                "当前积分",
-                last.get("points_after", "-") if last else "-",
-                "上次签到后余额",
-                "primary",
-            ),
-            stat_card(
-                "累计签到",
-                last.get("signin_days", "-") if last else "-",
-                "天",
-                "info",
-            ),
-            stat_card(
-                "最近状态",
-                state_label,
-                (last.get("time") or "-") if last else "等待首次运行",
-                state_color,
-            ),
-            stat_card(
-                "签到模式",
-                {"normal": "普通签到", "lucky": "幸运签到"}.get(
-                    str(last.get("mode") or self._mode), self._mode
-                ) if last else {"normal": "普通签到", "lucky": "幸运签到"}.get(self._mode, self._mode),
-                "下次周期 " + str(self._cron),
-                "secondary",
-            ),
-        ]
-
-        if not history:
-            body = [{
-                "component": "div",
-                "props": {
-                    "class": "text-center pa-8",
-                    "style": "font-size: 1.1rem; color: #94a3b8;",
-                },
-                "text": "📭 暂无签到记录",
-            }]
-        else:
-            rows = []
-            for record in history[:30]:
-                success = bool(record.get("success"))
-                rows.append(
+    @staticmethod
+    def __empty_state() -> dict:
+        """空态：居中图标 + 标题 + 引导文案。"""
+        return {
+            "component": "VCard",
+            "props": {"variant": "outlined"},
+            "content": [{
+                "component": "VCardText",
+                "props": {"class": "text-center py-10"},
+                "content": [
                     {
-                        "component": "tr",
-                        "props": {"style": "border-bottom: 1px solid #f0f0f0;"},
+                        "component": "VIcon",
+                        "props": {
+                            "icon": "mdi-calendar-blank-outline",
+                            "size": 56,
+                            "class": "text-medium-emphasis mb-3",
+                        },
+                    },
+                    {
+                        "component": "div",
+                        "props": {"class": "text-subtitle-1 font-weight-medium"},
+                        "text": "暂无签到记录",
+                    },
+                    {
+                        "component": "div",
+                        "props": {"class": "text-body-2 text-medium-emphasis mt-2"},
+                        "text": "在配置页勾选「立即运行一次」并保存，或等待定时任务执行。",
+                    },
+                ],
+            }],
+        }
+
+    def __history_row(self, record: Dict[str, Any]) -> dict:
+        """历史单行：时间 + 模式 + 结果徽标 + 积分变化 + 摘要。"""
+        success = bool(record.get("success"))
+        already = bool(record.get("already"))
+        mode_label = {"normal": "普通签到", "lucky": "幸运签到"}.get(
+            str(record.get("mode") or ""), "签到"
+        )
+        if already:
+            status_text, status_color, icon = "已签到", "info", "mdi-check-circle-outline"
+        elif success:
+            status_text, status_color, icon = "成功", "success", "mdi-check-circle"
+        else:
+            status_text, status_color, icon = "失败", "error", "mdi-alert-circle"
+        change_text = self.__signed(record.get("points_change"))
+        try:
+            change_value = int(record.get("points_change") or 0)
+        except (TypeError, ValueError):
+            change_value = 0
+        change_color = "success" if change_value > 0 else ("error" if change_value < 0 else "default")
+
+        return {
+            "component": "VListItem",
+            "props": {"class": "px-0"},
+            "content": [{
+                "component": "div",
+                "props": {"class": "d-flex align-center w-100 py-1"},
+                "content": [
+                    {
+                        "component": "VIcon",
+                        "props": {"icon": icon, "size": 20, "color": status_color, "class": "me-3"},
+                    },
+                    {
+                        "component": "div",
+                        "props": {"class": "flex-grow-1"},
                         "content": [
                             {
-                                "component": "td",
-                                "props": {"class": "text-caption py-2 px-3"},
-                                "text": str(record.get("time") or "-"),
+                                "component": "div",
+                                "props": {"class": "text-body-2"},
+                                "text": f"{record.get('time') or '-'} · {mode_label}",
                             },
                             {
-                                "component": "td",
-                                "props": {"class": "text-caption py-2 px-3"},
-                                "text": {
-                                    "normal": "普通",
-                                    "lucky": "幸运",
-                                }.get(str(record.get("mode")), "-"),
-                            },
-                            {
-                                "component": "td",
-                                "props": {
-                                    "class": (
-                                        "text-caption py-2 px-3 font-weight-medium text-success"
-                                        if success
-                                        else "text-caption py-2 px-3 font-weight-medium text-error"
-                                    )
-                                },
-                                "text": "成功" if success else "失败",
-                            },
-                            {
-                                "component": "td",
-                                "props": {"class": "text-caption py-2 px-3"},
-                                "text": self.__signed(record.get("points_change")),
-                            },
-                            {
-                                "component": "td",
-                                "props": {"class": "text-caption py-2 px-3"},
+                                "component": "div",
+                                "props": {"class": "text-caption text-medium-emphasis"},
                                 "text": str(record.get("message") or "-"),
                             },
                         ],
-                    }
-                )
-            body = [{
-                "component": "VCard",
-                "props": {"variant": "tonal"},
-                "content": [
-                    {
-                        "component": "VCardTitle",
-                        "props": {"class": "d-flex align-center justify-space-between"},
-                        "content": [
-                            {"component": "span", "text": "📊 签到历史"},
-                            {
-                                "component": "span",
-                                "props": {"class": "text-caption text-medium-emphasis"},
-                                "text": f"上次执行：{last_run} 共 {len(history)} 条",
-                            },
-                        ],
                     },
                     {
-                        "component": "VCardText",
-                        "content": [{
-                            "component": "VSimpleTable",
-                            "props": {"density": "compact"},
-                            "content": [
-                                {
-                                    "component": "thead",
-                                    "content": [{
-                                        "component": "tr",
-                                        "props": {"style": "border-bottom: 2px solid #e0e0e0;"},
-                                        "content": [
-                                            {
-                                                "component": "th",
-                                                "props": {"class": "text-left text-caption font-weight-medium py-1 px-3"},
-                                                "text": "时间",
-                                            },
-                                            {
-                                                "component": "th",
-                                                "props": {"class": "text-left text-caption font-weight-medium py-1 px-3"},
-                                                "text": "模式",
-                                            },
-                                            {
-                                                "component": "th",
-                                                "props": {"class": "text-left text-caption font-weight-medium py-1 px-3"},
-                                                "text": "结果",
-                                            },
-                                            {
-                                                "component": "th",
-                                                "props": {"class": "text-left text-caption font-weight-medium py-1 px-3"},
-                                                "text": "积分变化",
-                                            },
-                                            {
-                                                "component": "th",
-                                                "props": {"class": "text-left text-caption font-weight-medium py-1 px-3"},
-                                                "text": "详情",
-                                            },
-                                        ],
-                                    }],
-                                },
-                                {"component": "tbody", "content": rows},
-                            ],
-                        }],
+                        "component": "VChip",
+                        "props": {"size": "x-small", "variant": "tonal", "color": status_color, "class": "me-2"},
+                        "text": status_text,
+                    },
+                    {
+                        "component": "VChip",
+                        "props": {"size": "x-small", "variant": "outlined", "color": change_color},
+                        "text": change_text,
                     },
                 ],
-            }]
+            }],
+        }
 
-        return [{
-            "component": "VContainer",
-            "props": {"fluid": True},
+    def __build_page(self) -> List[dict]:
+        history = self.get_data(self.HISTORY_KEY)
+        history = [item for item in history if isinstance(item, dict)] if isinstance(history, list) else []
+        last = history[0] if history else None
+        last_run = str(self.get_data("lastrun") or "尚未执行")
+
+        if not last:
+            state_chip, state_color = "未运行", "default"
+        elif last.get("already"):
+            state_chip, state_color = "今日已签到", "info"
+        elif last.get("success"):
+            state_chip, state_color = "签到成功", "success"
+        else:
+            state_chip, state_color = "签到失败", "error"
+
+        points_after = last.get("points_after") if last else "-"
+        points_before = last.get("points_before") if last else None
+        change = last.get("points_change") if last else None
+        signin_days = last.get("signin_days") if last else "-"
+        mode_label = {"normal": "普通签到", "lucky": "幸运签到"}.get(
+            str((last or {}).get("mode") or self._mode),
+            {"normal": "普通签到", "lucky": "幸运签到"}.get(self._mode, "普通签到"),
+        )
+
+        stat_cards = [
+            self.__stat_card(
+                label="今日状态",
+                value=state_chip,
+                subtitle=f"最近执行 {last_run}",
+                icon="mdi-calendar-check-outline",
+                color=state_color if state_color != "default" else "primary",
+                chip_text=str((last or {}).get("status") or "未运行"),
+                chip_color=state_color,
+            ),
+            self.__stat_card(
+                label="当前积分",
+                value=str(points_after),
+                subtitle=(
+                    f"上次 {points_before} → {points_after}"
+                    if points_before is not None and change is not None
+                    else "签到后余额"
+                ),
+                icon="mdi-coin-outline",
+                color="amber",
+                chip_text=self.__signed(change) if change is not None else "",
+                chip_color="success" if (change or 0) > 0 else ("error" if (change or 0) < 0 else "default"),
+            ),
+            self.__stat_card(
+                label="累计签到",
+                value=f"{signin_days} 天" if signin_days not in (None, "-") else "-",
+                subtitle="站点累计连续签到天数",
+                icon="mdi-calendar-month-outline",
+                color="info",
+            ),
+            self.__stat_card(
+                label="执行周期",
+                value=str(self._cron),
+                subtitle="下次触发由宿主调度器决定",
+                icon="mdi-clock-outline",
+                color="primary",
+                chip_text=mode_label,
+                chip_color="primary",
+            ),
+        ]
+
+        # 最近一次执行摘要：失败时直接给错误提示，成功时给收益与奖池信息
+        latest_content: List[dict] = []
+        if last:
+            bonus = last.get("bonus") if isinstance(last.get("bonus"), dict) else {}
+            detail_lines = [
+                f"结果：{last.get('status') or '-'}",
+                f"积分：{last.get('points_before')} → {last.get('points_after')}"
+                f"（{self.__signed(last.get('points_change'))}）",
+            ]
+            if bonus.get("success"):
+                detail_lines.append(f"签到奖池：+{int(bonus.get('award_points') or 0)} 积分")
+            if last.get("signin_days"):
+                detail_lines.append(f"累计签到：{last.get('signin_days')} 天")
+            latest_content.append({
+                "component": "div",
+                "props": {"class": "text-body-2"},
+                "text": str(last.get("message") or "-"),
+            })
+            latest_content.append({
+                "component": "div",
+                "props": {"class": "text-caption text-medium-emphasis mt-2"},
+                "text": " · ".join(detail_lines),
+            })
+            if not last.get("success"):
+                latest_content.append({
+                    "component": "VAlert",
+                    "props": {
+                        "type": "error",
+                        "variant": "tonal",
+                        "density": "compact",
+                        "class": "mt-3",
+                        "title": "本次执行失败",
+                        "text": str(last.get("message") or "请检查账号凭据或站点可用性")[:300],
+                    },
+                })
+
+        latest_card = {
+            "component": "VCard",
+            "props": {"variant": "outlined", "class": "mb-4"},
             "content": [
-                {"component": "VRow", "content": cards},
-                *body,
+                {
+                    "component": "VCardItem",
+                    "content": [{
+                        "component": "div",
+                        "props": {"class": "d-flex align-center w-100"},
+                        "content": [
+                            {
+                                "component": "VCardTitle",
+                                "props": {"class": "text-subtitle-1 font-weight-medium"},
+                                "text": "最近执行",
+                            },
+                            {"component": "div", "props": {"class": "flex-grow-1"}},
+                            {
+                                "component": "VChip",
+                                "props": {"size": "small", "variant": "tonal", "color": state_color},
+                                "text": state_chip,
+                            },
+                        ],
+                    }],
+                },
+                {
+                    "component": "VCardText",
+                    "content": latest_content or [{
+                        "component": "div",
+                        "props": {"class": "text-body-2 text-medium-emphasis"},
+                        "text": "还没有执行记录。",
+                    }],
+                },
             ],
-        }]
+        }
+
+        history_card = {
+            "component": "VCard",
+            "props": {"variant": "outlined"},
+            "content": [
+                {
+                    "component": "VCardItem",
+                    "content": [{
+                        "component": "div",
+                        "props": {"class": "d-flex align-center w-100"},
+                        "content": [
+                            {
+                                "component": "VCardTitle",
+                                "props": {"class": "text-subtitle-1 font-weight-medium"},
+                                "text": "签到历史",
+                            },
+                            {"component": "div", "props": {"class": "flex-grow-1"}},
+                            {
+                                "component": "VChip",
+                                "props": {"size": "small", "variant": "outlined"},
+                                "text": f"共 {len(history)} 条",
+                            },
+                        ],
+                    }],
+                },
+                {
+                    "component": "VCardText",
+                    "props": {"class": "pt-0"},
+                    "content": [
+                        {
+                            "component": "VList",
+                            "props": {"density": "compact"},
+                            "content": [self.__history_row(item) for item in history[:30]],
+                        }
+                    ] if history else [],
+                },
+            ],
+        }
+
+        page: List[dict] = [
+            {
+                "component": "VRow",
+                "props": {"class": "mb-2"},
+                "content": stat_cards,
+            },
+            latest_card,
+        ]
+        page.append(history_card if history else self.__empty_state())
+        return page
 
     @staticmethod
     def __signed(value: Any) -> str:
@@ -1393,6 +1589,15 @@ class JuyingSignin(_PluginBase):
             load_session=lambda: self.get_data(self.SESSION_KEY),
             save_session=lambda data: self.save_data(self.SESSION_KEY, data),
         )
+
+    def __notify(self, title: str, text: str) -> None:
+        """发送通知；宿主通知渠道异常不得影响签到结果与记录。"""
+        if not self._notify:
+            return
+        try:
+            self.post_message(mtype=SITE_MESSAGE, title=title, text=text)
+        except Exception as error:
+            logger.warning(f"聚影签到：通知发送失败（不影响签到结果）：{error}")
 
     def __run(
         self,
@@ -1421,12 +1626,7 @@ class JuyingSignin(_PluginBase):
                         "trigger": trigger,
                     }
                 )
-                if self._notify:
-                    self.post_message(
-                        mtype=SITE_MESSAGE,
-                        title="【聚影签到】未配置账号",
-                        text="请在插件配置中填写聚影账号与密码",
-                    )
+                self.__notify("【聚影签到】未配置账号", "请在插件配置中填写聚影账号与密码")
                 return
 
             logger.info(f"聚影签到：开始执行（触发方式 {trigger}，重试 {retry}）")
@@ -1457,12 +1657,7 @@ class JuyingSignin(_PluginBase):
                 f"聚影签到：{result.get('status')}｜{result.get('message')}"
                 f"（积分 {result.get('points_before')} → {result.get('points_after')}）"
             )
-            if self._notify:
-                self.post_message(
-                    mtype=SITE_MESSAGE,
-                    title=f"【聚影签到】{result.get('status') or '执行完成'}",
-                    text=self.__notification_text(result, trigger),
-                )
+            self.__notify(f"【聚影签到】{result.get('status') or '执行完成'}", self.__notification_text(result, trigger))
         except JuyingError as error:
             logger.error(f"聚影签到：执行失败（{error.code}）：{error}")
             self.__save_record(
@@ -1476,12 +1671,7 @@ class JuyingSignin(_PluginBase):
                     "trigger": trigger,
                 }
             )
-            if self._notify:
-                self.post_message(
-                    mtype=SITE_MESSAGE,
-                    title="【聚影签到】签到失败",
-                    text=str(error)[:500],
-                )
+            self.__notify("【聚影签到】签到失败", str(error)[:500])
         except Exception as error:
             logger.error(f"聚影签到：执行异常：{error}")
             logger.error(traceback.format_exc())
@@ -1496,12 +1686,7 @@ class JuyingSignin(_PluginBase):
                     "trigger": trigger,
                 }
             )
-            if self._notify:
-                self.post_message(
-                    mtype=SITE_MESSAGE,
-                    title="【聚影签到】执行异常",
-                    text=str(error)[:500],
-                )
+            self.__notify("【聚影签到】执行异常", str(error)[:500])
         finally:
             self.save_data("lastrun", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
             self._lock.release()
