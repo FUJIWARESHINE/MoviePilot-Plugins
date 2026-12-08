@@ -24,13 +24,14 @@
         "name": "聚影签到",
         "description": "自动完成聚影每日签到（普通/幸运二选一），并领取当日签到幸运奖池。",
         "labels": "签到,聚影,PT,积分,自动",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "icon": "JuyingSignin.png",
         "author": "FUJIWARESHINE",
         "level": 2,
         "system_version": ">=3.0.0",
         "release": true,
         "history": {
+            "v1.0.1": "fix(juyingsignin)：修正 MoviePilot v3.3.x 下的加载失败——该版本 app.plugins 已退化为空命名空间，插件契约基类移到 app.sdk.plugin，通知类型也由 NotificationType 改名为 MessageType；改为「新入口优先、旧入口兜底」的兼容导入，签到逻辑与配置项不变。",
             "v1.0.0": "首个版本：从 MoviePilot-Plugins(odomu) 的 cloudsubscribe 中 1:1 复刻聚影签到链路——同一套 WebAPI（/api/csrf、/api/app/login、checkin/do、luck/draw、bonus-pool/draw）、同样的 CSRF 与令牌刷新逻辑、同样的普通与幸运签到二选一规则、签到后自动领取当日幸运奖池；账号密码改为插件内配置，登录令牌持久化，历史保留 60 条，支持失败自动重试与远程命令 /juying_sign。"
         }
     },

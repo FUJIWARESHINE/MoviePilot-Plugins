@@ -21,12 +21,34 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 import requests
 from apscheduler.triggers.cron import CronTrigger
 
-from app.plugins import _PluginBase
-from app.schemas import NotificationType
+# MoviePilot v3 把插件契约移到了 app.sdk.*，但不同小版本落点不完全一致：
+# v3.3.x 的 app.plugins 只剩命名空间，v3.0.x 仍把 _PluginBase 放在包根。
+# 这里按「新入口优先、旧入口兜底」导入，避免加载期直接 ImportError。
+try:
+    from app.sdk.plugin import _PluginBase
+except ImportError:  # pragma: no cover - 兼容 v3.0.x
+    from app.plugins import _PluginBase
+
 from app.schemas.types import EventType
-from app.sdk.config import settings
-from app.sdk.events import Event, eventmanager
-from app.sdk.logging import logger
+
+try:
+    # v3.1+ 把通知类型改名为 MessageType（取值不变）
+    from app.schemas.types import MessageType as _MessageType
+
+    SITE_MESSAGE = _MessageType.SiteMessage
+except ImportError:  # pragma: no cover - 兼容旧版 NotificationType
+    from app.schemas.types import NotificationType as _MessageType  # type: ignore
+
+    SITE_MESSAGE = _MessageType.SiteMessage
+
+try:
+    from app.sdk.config import settings
+    from app.sdk.events import Event, eventmanager
+    from app.sdk.logging import logger
+except ImportError:  # pragma: no cover - 兼容 v3.0.x 旧落点
+    from app.core.config import settings  # type: ignore
+    from app.core.event import Event, eventmanager  # type: ignore
+    from app.log import logger  # type: ignore
 
 # 请求异常分类：仅对连接类异常做重试，避免把业务错误重放成重复签到
 TRANSIENT_EXCEPTIONS = (
@@ -675,7 +697,7 @@ class JuyingSignin(_PluginBase):
     plugin_name = "聚影签到"
     plugin_desc = "自动完成聚影每日签到（普通/幸运二选一），并领取当日签到幸运奖池"
     plugin_icon = "JuyingSignin.png"
-    plugin_version = "1.0.0"
+    plugin_version = "1.0.1"
     plugin_author = "FUJIWARESHINE"
     plugin_config_prefix = "juyingsignin_"
     plugin_order = 22
@@ -915,7 +937,7 @@ class JuyingSignin(_PluginBase):
             return
         if self._lock.locked():
             self.post_message(
-                mtype=NotificationType.SiteMessage,
+                mtype=SITE_MESSAGE,
                 title="【聚影签到】",
                 text="已有签到任务正在运行，请等待完成",
             )
@@ -1401,7 +1423,7 @@ class JuyingSignin(_PluginBase):
                 )
                 if self._notify:
                     self.post_message(
-                        mtype=NotificationType.SiteMessage,
+                        mtype=SITE_MESSAGE,
                         title="【聚影签到】未配置账号",
                         text="请在插件配置中填写聚影账号与密码",
                     )
@@ -1437,7 +1459,7 @@ class JuyingSignin(_PluginBase):
             )
             if self._notify:
                 self.post_message(
-                    mtype=NotificationType.SiteMessage,
+                    mtype=SITE_MESSAGE,
                     title=f"【聚影签到】{result.get('status') or '执行完成'}",
                     text=self.__notification_text(result, trigger),
                 )
@@ -1456,7 +1478,7 @@ class JuyingSignin(_PluginBase):
             )
             if self._notify:
                 self.post_message(
-                    mtype=NotificationType.SiteMessage,
+                    mtype=SITE_MESSAGE,
                     title="【聚影签到】签到失败",
                     text=str(error)[:500],
                 )
@@ -1476,7 +1498,7 @@ class JuyingSignin(_PluginBase):
             )
             if self._notify:
                 self.post_message(
-                    mtype=NotificationType.SiteMessage,
+                    mtype=SITE_MESSAGE,
                     title="【聚影签到】执行异常",
                     text=str(error)[:500],
                 )
